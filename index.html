@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CinéBoard – épinglez et notez vos films</title>
+<style>
+:root{--bg:#faf7f2;--fg:#1d1b19;--card:#fff;--mut:#7a746c;--acc:#e0245e;--bd:#e8e1d6}
+@media (prefers-color-scheme:dark){:root{--bg:#161412;--fg:#f3eee7;--card:#221f1c;--mut:#a39b90;--bd:#35302b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 20px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--bd)}
+h1{margin:0;font-size:22px}h1 span{color:var(--acc)}
+button,input,select,textarea{font:inherit;color:inherit}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:999px;padding:10px 18px;cursor:pointer;font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px}
+.chip{border:1px solid var(--bd);background:var(--card);border-radius:999px;padding:6px 14px;cursor:pointer}
+.chip.on{background:var(--fg);color:var(--bg)}
+main{columns:220px;column-gap:16px;padding:8px 20px 60px}
+.pin{break-inside:avoid;background:var(--card);border-radius:18px;margin:0 0 16px;overflow:hidden;border:1px solid var(--bd)}
+.poster{aspect-ratio:2/3;display:flex;flex-direction:column;justify-content:flex-end;padding:16px;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.4)}
+.poster b{font-size:22px;line-height:1.1;word-break:break-word}.poster small{opacity:.9;margin-top:4px}
+.body{padding:12px 14px}
+.stars{display:flex;gap:2px;align-items:center}
+.stars button{background:none;border:0;padding:0;font-size:22px;cursor:pointer;color:var(--bd);line-height:1}
+.stars button.f{color:#f5b301}
+.avg{font-size:13px;color:var(--mut);margin-left:8px}
+.com{color:var(--mut);font-size:14px;margin:8px 0 0;word-break:break-word}
+dialog{border:1px solid var(--bd);border-radius:20px;background:var(--card);color:var(--fg);width:min(420px,92vw);padding:20px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+label{display:block;font-size:13px;color:var(--mut);margin-top:10px}
+input,select,textarea{width:100%;padding:9px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--bg)}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.ghost{background:none;border:1px solid var(--bd);border-radius:999px;padding:10px 18px;cursor:pointer}
+.note{padding:20px;color:var(--mut);text-align:center}
+</style></head><body>
+<header><h1>Ciné<span>Board</span></h1><button class="btn" id="add">+ Épingler un film</button></header>
+<div class="chips" id="chips"></div>
+<main id="grid"></main>
+<div class="note" id="note">Chargement…</div>
+<dialog id="dlg"><div>
+<h2 style="margin:0">Nouveau film</h2>
+<label>Titre<input id="t" maxlength="60"></label>
+<label>Année<input id="y" type="number" min="1890" max="2030"></label>
+<label>Genre<select id="g"><option>Drame</option><option>Comédie</option><option>Action</option><option>Science-fiction</option><option>Horreur</option><option>Animation</option><option>Thriller</option><option>Romance</option><option>Documentaire</option></select></label>
+<label>Ton avis (optionnel)<textarea id="c" rows="3" maxlength="200"></textarea></label>
+<div class="row"><button class="ghost" id="cancel">Annuler</button><button class="btn" id="ok">Épingler</button></div>
+</div></dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = "https://hjauimiodqycpsqwnwhx.supabase.co";
+const SUPABASE_KEY = "sb_publishable_ouYYHXtblQCOKqKJ9F7Xyg_bFTHBoX9";
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+let films = [], votes = [], genre = "Tous";
+
+let voter = localStorage.getItem("voter");
+if (!voter) { voter = crypto.randomUUID(); localStorage.setItem("voter", voter); }
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hue = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+
+async function load() {
+  const f = await sb.from("films").select("*").order("created_at", { ascending: false });
+  const v = await sb.from("votes").select("film_id,voter,stars");
+  if (f.error || v.error) { $("note").textContent = "Erreur de connexion à la base : " + (f.error || v.error).message; return; }
+  films = f.data; votes = v.data; render();
+}
+
+function render() {
+  const gs = ["Tous", ...new Set(films.map(f => f.genre).filter(Boolean))];
+  $("chips").innerHTML = gs.map(g => `<button class="chip ${g === genre ? "on" : ""}" data-g="${esc(g)}">${esc(g)}</button>`).join("");
+  $("chips").querySelectorAll(".chip").forEach(b => b.onclick = () => { genre = b.dataset.g; render(); });
+  const list = films.filter(f => genre === "Tous" || f.genre === genre);
+  $("grid").innerHTML = list.map(f => {
+    const vs = votes.filter(v => v.film_id === f.id);
+    const avg = vs.length ? vs.reduce((s, v) => s + v.stars, 0) / vs.length : 0;
+    const mine = (vs.find(v => v.voter === voter) || {}).stars || 0;
+    const h = hue(f.title);
+    return `<article class="pin"><div class="poster" style="background:linear-gradient(160deg,hsl(${h},70%,55%),hsl(${(h+60)%360},65%,25%))"><b>${esc(f.title)}</b><small>${esc(f.year || "")} · ${esc(f.genre)}</small></div>
+    <div class="body"><div class="stars" data-id="${f.id}">${[1,2,3,4,5].map(n => `<button data-n="${n}" class="${n <= (mine || Math.round(avg)) ? "f" : ""}" aria-label="${n} étoiles">★</button>`).join("")}<span class="avg">${vs.length ? avg.toFixed(1) + " (" + vs.length + ")" : "Pas de note"}</span></div>
+    ${f.comment ? `<p class="com">${esc(f.comment)}</p>` : ""}</div></article>`;
+  }).join("");
+  document.querySelectorAll(".stars button").forEach(b => b.onclick = () => rate(b.parentElement.dataset.id, +b.dataset.n));
+  $("note").textContent = films.length ? "" : "Aucun film pour l’instant – soyez le premier à en épingler un !";
+}
+
+async function rate(film_id, stars) {
+  const { error } = await sb.from("votes").upsert({ film_id, voter, stars }, { onConflict: "film_id,voter" });
+  if (error) alert("Erreur : " + error.message);
+  load();
+}
+
+$("add").onclick = () => $("dlg").showModal();
+$("cancel").onclick = () => $("dlg").close();
+$("ok").onclick = async () => {
+  const title = $("t").value.trim(); if (!title) return;
+  const row = { title, year: $("y").value ? +$("y").value : null, genre: $("g").value, comment: $("c").value.trim() };
+  const { error } = await sb.from("films").insert(row);
+  if (error) { alert("Erreur : " + error.message); return; }
+  $("dlg").close(); ["t","y","c"].forEach(i => $(i).value = "");
+  load();
+};
+
+load();
+setInterval(load, 20000);
+</script></body></html>
